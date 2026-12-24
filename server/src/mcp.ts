@@ -41,14 +41,14 @@ server.registerTool(
   'list_questions',
   {
     description: `The open questions in the order the presenter sees them (votes, then oldest; skipped ones last). ${UNTRUSTED}`,
-    inputSchema: { limit: z.number().int().min(1).max(100).optional() },
+    inputSchema: z.object({ limit: z.number().int().min(1).max(100).optional() }).strict(),
   },
   async ({ limit }) => text(await callServer('GET', `/api/questions?limit=${limit ?? 20}`) as object),
 )
 
 server.registerTool(
   'get_next_question',
-  { description: `The question now on the presenter's glasses, with its position and the minutes left (head is null when none is open). ${UNTRUSTED}`, inputSchema: {} },
+  { description: `The question now on the presenter's glasses, with its position and the minutes left (head is null when none is open). ${UNTRUSTED}`, inputSchema: z.object({}).strict() },
   async () => {
     const s = (await callServer('GET', '/api/state')) as { head: unknown; position: number; total: number; mode: string; session: { minutesLeft: number | null } }
     return text({ head: s.head, position: s.position, total: s.total, mode: s.mode, minutesLeft: s.session.minutesLeft })
@@ -60,14 +60,14 @@ server.registerTool(
   {
     description:
       'Suggest that two open questions are the same (fromId is folded into intoId). This never changes the queue by itself: the server applies it only if its own word-overlap rule agrees; otherwise it stays pending and nothing changes. The presenter cannot confirm it on the glasses.',
-    inputSchema: { fromId: z.string().min(1).max(20), intoId: z.string().min(1).max(20), reason: z.string().max(120).optional() },
+    inputSchema: z.object({ fromId: z.string().min(1).max(20), intoId: z.string().min(1).max(20), reason: z.string().max(120).optional() }).strict(),
   },
   async ({ fromId, intoId, reason }) => text({ proposal: await callServer('POST', '/api/propose-merge', { fromId, intoId, reason }) }),
 )
 
 server.registerTool(
   'get_session_summary',
-  { description: 'Answered count, remaining count, how many were collected, the top words across questions weighted by votes, and the number of pending merge proposals.', inputSchema: {} },
+  { description: 'Answered count, remaining count, how many were collected, the top words across questions weighted by votes, and the number of pending merge proposals.', inputSchema: z.object({}).strict() },
   async () => text(await callServer('GET', '/api/summary') as object),
 )
 
