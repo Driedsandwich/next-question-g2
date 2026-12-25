@@ -48,19 +48,13 @@ export function openAICompatibleMerger(opts: OpenAICompatMergerOptions): Merger 
         `Open questions:\n${list}\n\nNew question: ${JSON.stringify(text)}\n\n` +
         'If the new question asks for the same answer as exactly one open question, reply {"match":"<that id>"}. ' +
         'If it only shares a topic or a word, reply {"match":null}. Output JSON only.'
-      const ctrl = new AbortController()
-      const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? 8000)
-      let res: Response
-      try {
-        res = await doFetch(`${opts.baseUrl.replace(/\/+$/, '')}/chat/completions`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', authorization: `Bearer ${opts.apiKey}` },
-          body: JSON.stringify({ model: opts.model, temperature: 0, messages: [{ role: 'user', content: prompt }] }),
-          signal: ctrl.signal,
-        })
-      } finally {
-        clearTimeout(timer)
-      }
+      const res = await doFetch(`${opts.baseUrl.replace(/\/+$/, '')}/chat/completions`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${opts.apiKey}` },
+        body: JSON.stringify({ model: opts.model, temperature: 0, messages: [{ role: 'user', content: prompt }] }),
+        // one limit for the whole answer: the headers and the body
+        signal: AbortSignal.timeout(opts.timeoutMs ?? 8000),
+      })
       if (!res.ok) throw new Error(`LLM HTTP ${res.status}`)
       const json = (await res.json()) as { choices?: { message?: { content?: string } }[] }
       const parsed = parseMatch(json.choices?.[0]?.message?.content ?? '', new Set(open.map((q) => q.id)))
