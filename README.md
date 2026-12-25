@@ -98,7 +98,7 @@ Audience: `/ask <question>` (the bot replies with the question and a `▲ +1 (n)
 ## MCP (for AI agents)
 
 ```bash
-npm --prefix server run mcp      # stdio server; point your MCP client at this command
+npm --silent --prefix /absolute/path/to/next-question-g2/server run mcp   # stdio server; point your MCP client at this command
 ```
 
 Tools: `list_questions`, `get_next_question`, `propose_merge`, `get_session_summary` (answered, remaining, top words by votes).
@@ -110,7 +110,7 @@ Question texts are written by the audience: the tools say so in every answer, an
 - **No names.** The bot reads only Telegram user ids, and only in memory (to stop double votes and to know who the presenter is). Names and usernames are never read. Ids are not in `/api/state`, the question list, the MCP answers, the posted messages or `data/answered.jsonl` (a test checks this). Restarting forgets them.
 - **Minimal storage.** `data/answered.jsonl` holds, per answered question: time, id, question text, vote count, key point, source. Nothing else is saved. The question text itself is written by the audience and could contain a name; the bot's `/help` says the text is shown on the glasses and kept in a local log.
 - **Secrets.** The bot token, LLM and STT keys exist only in the server's environment (`.env`, git-ignored). The glasses app and the MCP process never see them. `env.example` contains names only. The Bot API path contains the token, so error logs never print the request URL (a test checks this).
-- **Telegram rules.** The app uses question text only to show and answer it, sends 1 to 3 messages per question, and deletes nothing by itself: the operator deletes `data/answered.jsonl` when it is no longer needed or on request. The operator follows the group's own rules and Telegram's terms, and should tell the group that questions are shown to the presenter and logged.
+- **Telegram rules.** The app uses question text only to show and answer it, sends 1 to 3 messages per question, and deletes nothing by itself: the operator deletes `answered.jsonl` (in `server/data/` with the commands above, or in your `DATA_DIR`) when it is no longer needed or on request. The operator follows the group's own rules and Telegram's terms, and should tell the group that questions are shown to the presenter and logged.
 - **Prompt injection.** A question can say anything. It is only shown as text and passed to the optional merger as data. The MCP answers carry a warning.
 - **Merger and voice.** With `MERGER=openai-compatible` the questions are sent to the model you configure; with `STT=openai-compatible` your spoken key point is sent to the speech service. Both are off by default.
 - **Local network.** The glasses app reaches your server over plain HTTP on your local network, with the 6-digit pair code in a header. Run it on a network you trust (for example, your own phone hotspot). After 5 different wrong codes from one address, the server refuses that address for 10 minutes.
@@ -148,7 +148,7 @@ AI assistants did the building: Claude Code wrote the code, tests and documentat
 | `QUESTION_SOURCE` | `replay` | `replay` or `telegram` |
 | `MERGER` | `rules` | `rules` (offline) or `openai-compatible` (falls back to rules on any error) |
 | `STT` | `none` | `none` (voice answers 501) or `openai-compatible` |
-| `DATA_DIR` | `./data` | pair code and `answered.jsonl` |
+| `DATA_DIR` | `./data` | pair code and `answered.jsonl`. The default is relative to the directory the process runs in (`server/data` with the commands above) |
 | `TELEGRAM_BOT_TOKEN` | none | bot token (server only) |
 | `TELEGRAM_CHAT_ID` | none | only use this group (numeric id); otherwise the group of `/ama_start` |
 | `TELEGRAM_PRESENTER_ID` | none | numeric id of the presenter; otherwise pair with `/pair` |
