@@ -1,3 +1,5 @@
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { openAICompatibleMerger, parseMatch, rulesMerger } from '../src/merger.ts'
@@ -103,4 +105,27 @@ describe('replay fixture', () => {
     expect(engine.getState().counts.open).toBe(20)
     src.stop()
   })
+})
+
+/** A loopback server that sends the headers and the first bytes, then stops. `silent` never answers at all. */
+async function stalledServer(silent = false): Promise<{ url: string; close: () => void }> {
+  const server = createServer((_req, res) => {
+    if (silent) return
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.write('{"')
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, close: () => { server.closeAllConnections(); server.close() } }
+}
+
+describe('openAICompatibleMerger: time limit', () => {
+  it('falls back to the rules when the body stops halfway', async () => {
+    const s = await stalledServer()
+    try {
+      const m = openAICompatibleMerger({ baseUrl: s.url, apiKey: 'test-key', model: 'm', timeoutMs: 200 })
+      expect(await m('What is the planned date for mainnet release?', [{ id: 'q1', text: 'When is the mainnet launch?' }])).toBe('q1')
+    } finally {
+      s.close()
+    }
+  }, 3000)
 })

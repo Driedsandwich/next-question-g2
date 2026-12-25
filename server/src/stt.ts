@@ -25,7 +25,11 @@ export interface SttOptions {
   apiKey: string
   model: string
   fetchImpl?: FetchLike
+  /** Limit for the whole request, the answer's body included. */
+  timeoutMs?: number
 }
+
+const DEFAULT_TIMEOUT_MS = 60000
 
 export function openAICompatibleTranscriber(opts: SttOptions): Transcriber {
   const doFetch: FetchLike = opts.fetchImpl ?? ((u, i) => fetch(u, i))
@@ -37,6 +41,7 @@ export function openAICompatibleTranscriber(opts: SttOptions): Transcriber {
       method: 'POST',
       headers: { authorization: `Bearer ${opts.apiKey}` },
       body: form,
+      signal: AbortSignal.timeout(opts.timeoutMs ?? DEFAULT_TIMEOUT_MS),
     })
     if (!res.ok) throw new Error(`STT HTTP ${res.status}`)
     const json = (await res.json()) as { text?: string }
