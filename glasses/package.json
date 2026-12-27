@@ -8,6 +8,7 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "pack": "evenhub pack app.json dist -o next-question.ehpk --sdk-ver 0.0.16",
+    "test": "tsx --test test/*.test.ts",
     "check:pages": "tsx scripts/check-pages.ts"
   },
   "dependencies": {

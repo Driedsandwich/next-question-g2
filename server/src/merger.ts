@@ -19,12 +19,15 @@ export interface OpenAICompatMergerOptions {
   timeoutMs?: number
 }
 
+// JSON.parse keeps the last value of duplicate keys. Require one field before decoding it.
+const SINGLE_FIELD_OBJECT = /^\s*\{\s*"(?:[^"\\]|\\.)*"\s*:\s*(?:null|"(?:[^"\\]|\\.)*")\s*\}\s*$/
+
 /** The model must answer {"match":"<id>"} or {"match":null}. Anything else is ignored. */
-export function parseMatch(text: string, validIds: Set<string>): string | null | undefined {
-  const m = text.match(/\{[\s\S]*\}/)
-  if (!m) return undefined
+export function parseMatch(text: unknown, validIds: Set<string>): string | null | undefined {
+  if (typeof text !== 'string' || !SINGLE_FIELD_OBJECT.test(text)) return undefined
   try {
-    const j = JSON.parse(m[0]) as { match?: unknown }
+    const j = JSON.parse(text) as { match?: unknown }
+    if (!Object.hasOwn(j, 'match')) return undefined
     if (j.match === null) return null
     if (typeof j.match === 'string' && validIds.has(j.match)) return j.match
   } catch {
@@ -56,7 +59,7 @@ export function openAICompatibleMerger(opts: OpenAICompatMergerOptions): Merger 
         signal: AbortSignal.timeout(opts.timeoutMs ?? 8000),
       })
       if (!res.ok) throw new Error(`LLM HTTP ${res.status}`)
-      const json = (await res.json()) as { choices?: { message?: { content?: string } }[] }
+      const json = (await res.json()) as { choices?: { message?: { content?: unknown } }[] }
       const parsed = parseMatch(json.choices?.[0]?.message?.content ?? '', new Set(open.map((q) => q.id)))
       if (parsed === undefined) throw new Error('LLM output not parseable')
       return parsed

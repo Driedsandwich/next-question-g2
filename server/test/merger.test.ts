@@ -81,8 +81,18 @@ describe('openAICompatibleMerger', () => {
       expect(await m(text, open)).toBe('q1')
     }
   })
+  it.each([
+    ['an explanation around the JSON', 'Maybe {"match":"q1"}', 'Who funds the foundation?', null],
+    ['a JSON array', '[{"match":"q1"}]', 'Who funds the foundation?', null],
+    ['an object with an extra field', '{"match":null,"error":"try again"}', 'What is the planned date for mainnet release?', 'q1'],
+    ['an object with a duplicate key', '{"match":null,"m\\u0061tch":"q1"}', 'Who funds the foundation?', null],
+  ])('falls back to the rules when the model returns %s', async (_shape, content, question, expected) => {
+    const m = openAICompatibleMerger({ baseUrl: 'https://llm.invalid/v1', apiKey: 'k', model: 'm', fetchImpl: reply(content) })
+    expect(await m(question, open)).toBe(expected)
+  })
   it('parseMatch accepts only known ids', () => {
     expect(parseMatch('{"match":"q1"}', new Set(['q1']))).toBe('q1')
+    expect(parseMatch(' {"m\\u0061tch":"q\\u0031"} ', new Set(['q1']))).toBe('q1')
     expect(parseMatch('{"match":"q2"}', new Set(['q1']))).toBeUndefined()
     expect(parseMatch('{"match":null}', new Set(['q1']))).toBeNull()
   })

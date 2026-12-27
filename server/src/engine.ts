@@ -293,33 +293,34 @@ export class Engine {
   /** Undo the last skip, or the last answer while its window is open. An answer whose window closed cannot be taken back. */
   back(): PublicState {
     this.requireLive()
-    const top = this.history[this.history.length - 1]
-    if (!top) throw new ConflictError('nothing to go back to')
-    if (top.kind === 'skip') {
-      this.history.pop()
-      const q = this.open.find((x) => x.id === top.qid)
-      if (q) q.skipSeq = top.prevSkipSeq
+    const now = this.clock.now()
+    for (let i = this.history.length - 1; i >= 0; i--) {
+      const step = this.history[i]!
+      if (step.kind === 'skip') {
+        const q = this.open.find((x) => x.id === step.qid)
+        if (!q) continue
+        q.skipSeq = step.prevSkipSeq
+      } else {
+        if (this.pending?.entry !== step || now >= this.pending.expiresAt) continue
+        this.open.push(this.pending.q)
+        this.pending = null
+      }
+      this.history.splice(i, 1)
       this.emit()
       return this.getState()
     }
-    if (this.pending && this.pending.entry === top && this.clock.now() < this.pending.expiresAt) {
-      this.history.pop()
-      this.open.push(this.pending.q)
-      this.pending = null
-      this.emit()
-      return this.getState()
-    }
-    throw new ConflictError('too late to take that answer back')
+    if (this.pending && now >= this.pending.expiresAt) throw new ConflictError('too late to take that answer back')
+    throw new ConflictError('nothing to go back to')
   }
 
   async voice(pcm: Uint8Array, id?: string): Promise<{ text: string; state: PublicState }> {
     if (!this.deps.transcriber) throw new VoiceUnavailableError()
     this.requireLive()
-    this.requireHead(id)
+    const question = this.requireHead(id)
     const text = await this.deps.transcriber(pcm)
     const takeaway = cleanTakeaway(text)
     if (!takeaway) throw new ConflictError('no speech recognized')
-    const state = await this.answer({ id, takeaway })
+    const state = await this.answer({ id: question.id, takeaway })
     return { text: takeaway, state }
   }
 
@@ -328,8 +329,7 @@ export class Engine {
     if (!p) return
     this.pending = null
     this.committedCount += 1
-    const i = this.history.indexOf(p.entry)
-    if (i >= 0) this.history = this.history.slice(i + 1) // older steps can no longer be undone past an announced answer
+    this.history = this.history.filter((step) => step.qid !== p.q.id)
     const votes = p.q.voters.size
     this.answeredRecent.push({ id: p.q.id, text: p.q.text, votes, takeaway: p.takeaway })
     if (this.answeredRecent.length > 500) this.answeredRecent.shift()

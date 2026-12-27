@@ -8,7 +8,7 @@ Demo video: https://youtu.be/jWozJNgkZos · Verification status: see "Status" be
 
 - **Tap** = answered. After a 4-second undo window, the bot posts `✅ Answered: <question>` to the group.
 - **Swipe down** = skip (the question goes to the back of the line). **Swipe up** = go back one step.
-- **Hold** and say the key point of your answer in about 5 words. After the same 4-second undo window, the bot posts `✅ <question> — <key point>` to the group.
+- **Hold** and say the key point of your answer in about 5 words. After the same 4-second undo window, the bot posts `✅ <question> — <key point>` to the group. The answer is tied to the question shown when the hold begins. If another question is next when the server receives or finishes transcribing the recording, it refuses the answer.
 - **Double tap** = the system "exit?" window.
 
 Status (25 November 2026): checked in the Even Hub simulator with the replay AMA (question -> answer -> skip -> answer -> end), 92 server tests pass (27 November), the glasses build and `.ehpk` (Even Hub app package) packing pass, and all four MCP (Model Context Protocol, for AI agents) tools were called end to end against the replay server. Not yet run on a device or against the real Telegram, LLM or speech services (see "Not verified yet").
@@ -71,7 +71,10 @@ npm --prefix server run typecheck
 npm --prefix glasses run build
 npm --prefix glasses run pack         # -> glasses/next-question.ehpk
 npm --prefix glasses run check:pages  # offline screen/container rule check
+npm --prefix glasses test             # offline glasses app tests
 ```
+
+On the phone, Save stores the server address and pair code together. If storage fails, the settings screen reports the error and the app keeps its current connection.
 
 Environment variables and the HTTP interface are listed in Reference at the end.
 
@@ -88,12 +91,14 @@ Real device: the phone cannot reach `localhost` of your computer. Use your compu
 
 Audience: `/ask <question>` (the bot replies with the question and a `▲ +1 (n)` button; a repeat of an open question is merged and says so). The asker's own vote is counted automatically. Other participants tap the button to add a vote. One vote per person per question, so the asker cannot add another vote to their own question.
 
+Telegram calls to identify the bot, send messages, acknowledge votes, and update vote buttons time out after 10 seconds. A stalled outgoing message can be missing from the group while the AMA queue continues. Long polling has its own, longer timeout.
+
 ## How questions are merged and ordered
 
 - **Rules merger (default):** lower-case, drop punctuation and filler words, light stemming, a few synonyms (`date`/`timeline` → "when", `release`/`live` → "launch"). Two questions are the same if they share at least 2 content words and at least 60% of all their words, or share a word and at least 80%. The numbers were tuned on 3 paraphrase pairs and 5 look-alike pairs in `server/test/merger.test.ts` (at 50% "When is the mainnet launch?" and "When is the testnet launch?" were folded together, so it is 60%). Known limit: two different questions that share almost all their words can still be folded. It works on space-separated languages; Japanese and other unspaced text merges only when the words are the same.
-- **LLM merger:** the model sees the open questions and the new one and must answer `{"match":"<id>"}` or `{"match":null}`. Anything else, an error or a timeout falls back to the rules. The question texts are sent to the model you configure, so leave it off if the audience should not be sent to a third party.
+- **LLM merger:** the model sees the open questions and the new one and must answer `{"match":"<id>"}` or `{"match":null}`. The response must be a single JSON object with exactly one field. Extra or repeated fields, code fences, errors and timeouts fall back to the rules. The question texts are sent to the model you configure, so leave it off if the audience should not be sent to a third party.
 - **Order:** never-skipped first; then more votes first; then the earlier question. A skipped question goes behind every unskipped one (and behind earlier skips). The asker counts as the first vote.
-- **Answer window:** an answer shows `● Answered` for 4 seconds. Only after that is it posted to the group and written to `data/answered.jsonl`. Swipe up inside the window takes it back and nothing is posted. After that, swipe up only undoes skips (a posted message cannot be unsent).
+- **Answer window:** an answer shows `● Answered` for 4 seconds. Only after that is it posted to the group and written to `data/answered.jsonl`. Swipe up inside the window takes it back and nothing is posted. After that, swipe up can undo the most recent skip of a question still in the queue, including a skip made before the answer was posted. A posted message cannot be unsent.
 
 ## MCP (for AI agents)
 
@@ -166,8 +171,8 @@ Every route except `GET /api/health` needs `Authorization: Pair <6-digit code>`.
 | `GET /api/state` | current state (mode: waiting, empty, question, answered, ended; head question, position, minutes left) |
 | `GET /api/events` | Server-Sent Events: a `state` event on every change (read with fetch streaming, because `EventSource` cannot send headers) |
 | `POST /api/answer`, `POST /api/skip` | `{id}`: the question on screen. A different id (the screen was out of date) is refused with 409 |
-| `POST /api/back` | undo the last skip, or the last answer while its window is open |
-| `POST /api/voice?id=` | raw 16 kHz 16-bit mono PCM; transcribed and used as the key point of the answer. 501 when `STT=none` |
+| `POST /api/back` | undo the most recent skip of an open question, or undo the last answer while its window is open |
+| `POST /api/voice?id=` | raw 16 kHz 16-bit mono PCM; transcribed and used as the key point of the answer. If `id` is omitted, uses the question that is next at the start of transcription. Returns 409 if the target is out of date, or 501 when `STT=none` |
 | `POST /api/session` | `{action:"start", minutes}`, `{action:"end"}`, `{action:"set_minutes", minutes}` |
 | `GET /api/questions`, `GET /api/summary`, `POST /api/propose-merge` | used by the MCP tools |
 

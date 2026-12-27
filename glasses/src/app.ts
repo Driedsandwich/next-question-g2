@@ -33,12 +33,11 @@ export function startApp(bridge: EvenAppBridge, initial: Settings, ui: SettingsU
   let flash = ''
   let flashTimer: ReturnType<typeof setTimeout> | null = null
   let created = false
-  let last: Screen | null = null
+  let last: (Screen & { questionId: string | null; settingsRevision: number }) | null = null
+  let settingsRevision = 0
   let stopSub: (() => void) | null = null
 
-  let recording = false
-  let chunks: Uint8Array[] = []
-  let recBytes = 0
+  let recording: { questionId: string; settingsRevision: number; chunks: Uint8Array[]; bytes: number } | null = null
   let lastGestureAt = 0
   let lastHoldEndAt = 0
   let acting = false
@@ -76,7 +75,7 @@ export function startApp(bridge: EvenAppBridge, initial: Settings, ui: SettingsU
   }
 
   async function render(): Promise<void> {
-    const sc = buildScreen(state, ctx())
+    const sc = { ...buildScreen(state, ctx()), questionId: state?.head?.id ?? null, settingsRevision }
     if (!created) {
       const r = await bridge.createStartUpPageContainer(toCreate(sc))
       if (r !== 0) {
@@ -92,15 +91,15 @@ export function startApp(bridge: EvenAppBridge, initial: Settings, ui: SettingsU
       for (let i = 0; i < sc.text.length; i++) {
         const t = sc.text[i]!
         if (last.text[i]?.content === t.content) continue
-        await bridge.textContainerUpgrade(
+        const updated = await bridge.textContainerUpgrade(
           new TextContainerUpgrade({ containerID: t.containerID, containerName: t.containerName, contentOffset: 0, contentLength: 0, content: t.content }),
         )
+        if (!updated && t.containerName === 'question') return
       }
       last = sc
       return
     }
-    await bridge.rebuildPageContainer(toRebuild(sc))
-    last = sc
+    if (await bridge.rebuildPageContainer(toRebuild(sc))) last = sc
   }
 
   function setFlash(msg: string, ms = 2500): void {
@@ -181,13 +180,13 @@ export function startApp(bridge: EvenAppBridge, initial: Settings, ui: SettingsU
   }
 
   async function startRecording(): Promise<void> {
-    if (recording || state?.mode !== 'question') return
-    chunks = []
-    recBytes = 0
-    recording = true
+    if (recording || last?.kind !== 'question' || !last.questionId || last.settingsRevision !== settingsRevision) return
+    const current = { questionId: last.questionId, settingsRevision, chunks: new Array<Uint8Array>(), bytes: 0 }
+    recording = current
     const ok = await bridge.audioControl(true, AudioInputSource.Glasses)
+    if (recording !== current) return
     if (!ok) {
-      recording = false
+      recording = null
       setFlash('Mic unavailable')
       return
     }
@@ -195,26 +194,27 @@ export function startApp(bridge: EvenAppBridge, initial: Settings, ui: SettingsU
   }
 
   async function stopRecording(): Promise<void> {
-    if (!recording) return
-    recording = false
+    const current = recording
+    if (!current) return
+    recording = null
     lastHoldEndAt = Date.now()
     await bridge.audioControl(false)
-    const total = new Uint8Array(recBytes) // concatenated PCM
+    if (current.settingsRevision !== settingsRevision) return
+    if (current.bytes < MIN_PCM_BYTES) return setFlash('Too short, hold longer')
+    const total = new Uint8Array(current.bytes)
     let off = 0
-    for (const c of chunks) {
+    for (const c of current.chunks) {
       total.set(c, off)
       off += c.length
     }
-    chunks = []
-    recBytes = 0
-    if (total.length < MIN_PCM_BYTES) return setFlash('Too short, hold longer')
-    const id = state?.head?.id
     setFlash('Transcribing...', 20_000)
     try {
-      const r = await api.voice(total, id)
+      const r = await api.voice(total, current.questionId)
+      if (current.settingsRevision !== settingsRevision) return
       accept(r.state)
       setFlash('')
     } catch (e) {
+      if (current.settingsRevision !== settingsRevision) return
       if (e instanceof ApiError && e.status === 501) setFlash('Voice is off on the server')
       else if (e instanceof ApiError && e.status === 409) setFlash(e.message.slice(0, 44))
       else setFlash('Voice failed')
@@ -223,8 +223,7 @@ export function startApp(bridge: EvenAppBridge, initial: Settings, ui: SettingsU
 
   function stopHardware(): void {
     if (recording) {
-      recording = false
-      chunks = []
+      recording = null
       void bridge.audioControl(false)
     }
   }
@@ -234,9 +233,9 @@ export function startApp(bridge: EvenAppBridge, initial: Settings, ui: SettingsU
     if (ev.audioEvent) {
       if (recording) {
         const pcm = new Uint8Array(ev.audioEvent.audioPcm)
-        recBytes += pcm.length
-        chunks.push(pcm)
-        if (recBytes >= MAX_PCM_BYTES) void stopRecording()
+        recording.bytes += pcm.length
+        recording.chunks.push(pcm)
+        if (recording.bytes >= MAX_PCM_BYTES) void stopRecording()
       }
       return
     }
@@ -279,6 +278,7 @@ export function startApp(bridge: EvenAppBridge, initial: Settings, ui: SettingsU
   })
 
   function dispose(): void {
+    settingsRevision += 1
     stopHardware()
     stopSub?.()
     stopSub = null
@@ -290,6 +290,8 @@ export function startApp(bridge: EvenAppBridge, initial: Settings, ui: SettingsU
 
   return {
     updateSettings(s) {
+      settingsRevision += 1
+      stopHardware()
       api.update(s)
       state = null
       connect()
