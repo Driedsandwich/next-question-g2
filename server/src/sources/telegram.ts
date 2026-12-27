@@ -127,6 +127,7 @@ export interface TelegramOptions {
   /** Telegram user id of the presenter. When empty, the presenter pairs with /pair in a private chat. */
   presenterId?: string
   pollSeconds?: number
+  requestTimeoutMs?: number
   clock?: Clock
   apiBase?: string
 }
@@ -156,14 +157,18 @@ export class TelegramSource implements QuestionSource, Announcer {
 
   private async api<T>(method: string, params: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
     const url = `${this.opts.apiBase ?? 'https://api.telegram.org'}/bot${this.opts.token}/${method}`
+    const requestSignal = signal ?? AbortSignal.timeout(this.opts.requestTimeoutMs ?? 10_000)
     let res: Response
+    let json: { ok?: boolean; result?: T; description?: string; parameters?: { retry_after?: number } }
     try {
-      res = await this.doFetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(params), signal })
+      res = await this.doFetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(params), signal: requestSignal })
+      json = await res.json().catch(() => ({})) as typeof json
+      requestSignal.throwIfAborted()
     } catch (e) {
       if (signal?.aborted) throw e
-      throw new TelegramApiError(method, 0, 'network error') // never echo the URL: it contains the token
+      // Never echo the URL: it contains the token.
+      throw new TelegramApiError(method, 0, requestSignal.aborted ? 'request timed out' : 'network error')
     }
-    const json = (await res.json().catch(() => ({}))) as { ok?: boolean; result?: T; description?: string; parameters?: { retry_after?: number } }
     if (!res.ok || !json.ok) throw new TelegramApiError(method, res.status, json.description ?? 'no description', json.parameters?.retry_after)
     return json.result as T
   }

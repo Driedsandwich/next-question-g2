@@ -3,20 +3,36 @@ import type { Settings } from './api.ts'
 
 const K_SERVER = 'nextquestion.server'
 const K_PAIR = 'nextquestion.pair'
+const K_SETTINGS = 'nextquestion.settings'
 
 export const DEFAULT_SERVER = 'http://localhost:8788'
+
+function parseSavedSettings(raw: string): Settings | undefined {
+  try {
+    const saved = JSON.parse(raw) as Partial<Settings> | null
+    if (typeof saved?.server === 'string' && typeof saved.pair === 'string') {
+      return { server: saved.server, pair: saved.pair }
+    }
+  } catch {
+    // Fall back to the separate keys used by older installs.
+  }
+}
 
 /** Settings live in the Even app's storage (browser localStorage is not reliable in that WebView). */
 export async function loadSettings(bridge: EvenAppBridge): Promise<Settings> {
   const q = new URLSearchParams(location.search) // handy for the simulator: ?server=...&pair=...
-  const server = q.get('server') || (await bridge.getLocalStorage(K_SERVER)) || DEFAULT_SERVER
-  const pair = q.get('pair') || (await bridge.getLocalStorage(K_PAIR)) || ''
+  const urlServer = q.get('server')
+  const urlPair = q.get('pair')
+  if (urlServer && urlPair) return { server: urlServer, pair: urlPair }
+  const saved = parseSavedSettings(await bridge.getLocalStorage(K_SETTINGS))
+  const server = urlServer || (saved ? saved.server : await bridge.getLocalStorage(K_SERVER)) || DEFAULT_SERVER
+  const pair = urlPair || (saved ? saved.pair : await bridge.getLocalStorage(K_PAIR)) || ''
   return { server, pair }
 }
 
 export async function saveSettings(bridge: EvenAppBridge, s: Settings): Promise<void> {
-  await bridge.setLocalStorage(K_SERVER, s.server)
-  await bridge.setLocalStorage(K_PAIR, s.pair)
+  const saved = await bridge.setLocalStorage(K_SETTINGS, JSON.stringify({ server: s.server, pair: s.pair }))
+  if (!saved) throw new Error('The Even app did not save the connection settings')
 }
 
 export interface SettingsUi {
@@ -49,6 +65,7 @@ export function mountSettings(root: HTMLElement, initial: Settings, actions: Hos
   const server = root.querySelector<HTMLInputElement>('#server')!
   const pair = root.querySelector<HTMLInputElement>('#pair')!
   const minutes = root.querySelector<HTMLInputElement>('#minutes')!
+  const save = root.querySelector<HTMLButtonElement>('#save')!
   const status = root.querySelector<HTMLElement>('#status')!
   server.value = initial.server
   pair.value = initial.pair
@@ -62,15 +79,21 @@ export function mountSettings(root: HTMLElement, initial: Settings, actions: Hos
       status.className = kind ?? ''
     },
   }
-  root.querySelector<HTMLButtonElement>('#save')!.addEventListener('click', () => {
+  save.addEventListener('click', async () => {
+    if (save.disabled) return
     const s = { server: server.value.trim(), pair: pair.value.trim() }
     if (!/^https?:\/\//.test(s.server)) return ui.status('Server address must start with http:// or https://', 'err')
     if (!/^\d{6}$/.test(s.pair)) return ui.status('Pair code is 6 digits', 'err')
+    save.disabled = true
     ui.status('Saving...')
-    actions.save(s).then(
-      () => ui.status('Saved. Connecting...'),
-      (e: Error) => ui.status(`Could not save: ${e.message}`, 'err'),
-    )
+    try {
+      await actions.save(s)
+      ui.status('Saved. Connecting...')
+    } catch (e) {
+      ui.status(`Could not save: ${(e as Error).message}`, 'err')
+    } finally {
+      save.disabled = false
+    }
   })
   const host = (action: 'start' | 'end') => () => {
     const m = Number(minutes.value)

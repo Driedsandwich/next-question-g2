@@ -195,6 +195,19 @@ describe('voice', () => {
     expect(r.say.lines).toEqual(['✅ Who funds the foundation? — Mainnet ships in Q2 after the audit'])
     expect(r.log.rows[0]!.takeaway).toBe('Mainnet ships in Q2 after the audit')
   })
+  it('does not answer a different question if the head changes during transcription', async () => {
+    let finishTranscription!: (text: string) => void
+    const speech = new Promise<string>((resolve) => { finishTranscription = resolve })
+    const r = await liveRig({ transcriber: () => speech })
+    const { a, b } = await fill(r)
+    expect(r.engine.getState().head?.id).toBe(a.id)
+    const voice = r.engine.voice(new Uint8Array(4000))
+    r.engine.vote(b.id, 'new-voter')
+    finishTranscription('Audited twice')
+
+    await expect(voice).rejects.toThrow('the next question changed')
+    expect(r.engine.getState()).toMatchObject({ head: { id: b.id }, counts: { answered: 0, open: 3 } })
+  })
   it('no recognised speech leaves the question open', async () => {
     const r = await liveRig({ transcriber: async () => '   ' })
     const { a } = await fill(r)
