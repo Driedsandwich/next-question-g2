@@ -172,7 +172,7 @@ Every route except `GET /api/health` needs `Authorization: Pair <6-digit code>`.
 | `GET /api/events` | Server-Sent Events: a `state` event on every change (read with fetch streaming, because `EventSource` cannot send headers) |
 | `POST /api/answer`, `POST /api/skip` | `{id}`: the question on screen. A different id (the screen was out of date) is refused with 409 |
 | `POST /api/back` | undo the most recent skip of an open question, or undo the last answer while its window is open |
-| `POST /api/voice?id=` | raw 16 kHz 16-bit mono PCM; transcribed and used as the key point of the answer. If `id` is omitted, uses the question that is next at the start of transcription. Returns 409 if the target is out of date, or 501 when `STT=none` |
+| `POST /api/voice?id=` | raw 16 kHz 16-bit mono PCM; transcribed and used as the key point of the answer. If `id` is omitted, uses the question that is next at the start of transcription. Returns 409 if a different question is next, 404 if there is no open question, or 501 when `STT=none` |
 | `POST /api/session` | `{action:"start", minutes}`, `{action:"end"}`, `{action:"set_minutes", minutes}` |
 | `GET /api/questions`, `GET /api/summary`, `POST /api/propose-merge` | used by the MCP tools |
 
