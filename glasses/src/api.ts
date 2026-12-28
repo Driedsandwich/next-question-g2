@@ -32,8 +32,10 @@ export class Api {
     this.s = s
   }
 
-  update(s: Settings): void {
+  update(s: Settings): boolean {
+    const changed = s.server !== this.s.server || s.pair !== this.s.pair
     this.s = s
+    return changed
   }
 
   get configured(): boolean {

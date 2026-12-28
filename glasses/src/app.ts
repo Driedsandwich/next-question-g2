@@ -38,6 +38,7 @@ export function startApp(bridge: EvenAppBridge, initial: Settings, ui: SettingsU
   let stopSub: (() => void) | null = null
 
   let recording: { questionId: string; settingsRevision: number; chunks: Uint8Array[]; bytes: number } | null = null
+  let cancelledHold = false
   let lastGestureAt = 0
   let lastHoldEndAt = 0
   let acting = false
@@ -88,15 +89,21 @@ export function startApp(bridge: EvenAppBridge, initial: Settings, ui: SettingsU
     }
     if (last && last.layout === sc.layout && last.kind === sc.kind) {
       // same containers: update only the text that changed (the header text changes every minute), no flicker
+      const displayed = last
       for (let i = 0; i < sc.text.length; i++) {
         const t = sc.text[i]!
-        if (last.text[i]?.content === t.content) continue
-        const updated = await bridge.textContainerUpgrade(
-          new TextContainerUpgrade({ containerID: t.containerID, containerName: t.containerName, contentOffset: 0, contentLength: 0, content: t.content }),
-        )
-        if (!updated && t.containerName === 'question') return
+        if (displayed.text[i]?.content !== t.content) {
+          const updated = await bridge.textContainerUpgrade(
+            new TextContainerUpgrade({ containerID: t.containerID, containerName: t.containerName, contentOffset: 0, contentLength: 0, content: t.content }),
+          )
+          if (!updated) continue
+          displayed.text[i] = t
+        }
+        if (t.containerName === 'question') {
+          displayed.questionId = sc.questionId
+          displayed.settingsRevision = sc.settingsRevision
+        }
       }
-      last = sc
       return
     }
     if (await bridge.rebuildPageContainer(toRebuild(sc))) last = sc
@@ -183,6 +190,7 @@ export function startApp(bridge: EvenAppBridge, initial: Settings, ui: SettingsU
     if (recording || last?.kind !== 'question' || !last.questionId || last.settingsRevision !== settingsRevision) return
     const current = { questionId: last.questionId, settingsRevision, chunks: new Array<Uint8Array>(), bytes: 0 }
     recording = current
+    cancelledHold = false
     const ok = await bridge.audioControl(true, AudioInputSource.Glasses)
     if (recording !== current) return
     if (!ok) {
@@ -195,9 +203,11 @@ export function startApp(bridge: EvenAppBridge, initial: Settings, ui: SettingsU
 
   async function stopRecording(): Promise<void> {
     const current = recording
+    if (!current && !cancelledHold) return
+    cancelledHold = false
+    lastHoldEndAt = Date.now()
     if (!current) return
     recording = null
-    lastHoldEndAt = Date.now()
     await bridge.audioControl(false)
     if (current.settingsRevision !== settingsRevision) return
     if (current.bytes < MIN_PCM_BYTES) return setFlash('Too short, hold longer')
@@ -262,7 +272,7 @@ export function startApp(bridge: EvenAppBridge, initial: Settings, ui: SettingsU
           dispose()
           return
         case OsEventTypeList.CLICK_EVENT:
-          if (recording || Date.now() - lastHoldEndAt < CLICK_AFTER_HOLD_MS) return
+          if (recording || cancelledHold || Date.now() - lastHoldEndAt < CLICK_AFTER_HOLD_MS) return
           void act(answer)
           return
         default:
@@ -290,10 +300,14 @@ export function startApp(bridge: EvenAppBridge, initial: Settings, ui: SettingsU
 
   return {
     updateSettings(s) {
-      settingsRevision += 1
-      stopHardware()
-      api.update(s)
+      const changed = api.update(s)
       state = null
+      if (changed) {
+        settingsRevision += 1
+        if (recording) cancelledHold = true
+        stopHardware()
+        setFlash('')
+      }
       connect()
     },
     async session(action, minutes) {
