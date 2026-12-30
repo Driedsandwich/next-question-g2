@@ -29,6 +29,7 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
 export function startApp(bridge: EvenAppBridge, initial: Settings, ui: SettingsUi): App {
   const api = new Api(initial)
   let state: ServerState | null = null
+  let stateBeforeReconnect: ServerState | null = null
   let online = false
   let flash = ''
   let flashTimer: ReturnType<typeof setTimeout> | null = null
@@ -117,6 +118,7 @@ export function startApp(bridge: EvenAppBridge, initial: Settings, ui: SettingsU
   }
 
   function accept(s: ServerState): void {
+    stateBeforeReconnect = null
     state = s
     scheduleRender()
   }
@@ -221,7 +223,13 @@ export function startApp(bridge: EvenAppBridge, initial: Settings, ui: SettingsU
     try {
       const r = await api.voice(total, current.questionId)
       if (current.settingsRevision !== settingsRevision) return
-      accept(r.state)
+      const latest = state ?? stateBeforeReconnect
+      const reply = r.state
+      // Versions order changes within an AMA. Time orders snapshots of the same version.
+      const versionDelta = latest && reply.session.startedAt === latest.session.startedAt
+        ? reply.version - latest.version
+        : 0
+      if (!latest || versionDelta > 0 || (versionDelta === 0 && reply.now >= latest.now)) accept(reply)
       setFlash('')
     } catch (e) {
       if (current.settingsRevision !== settingsRevision) return
@@ -273,6 +281,8 @@ export function startApp(bridge: EvenAppBridge, initial: Settings, ui: SettingsU
           return
         case OsEventTypeList.CLICK_EVENT:
           if (recording || cancelledHold || Date.now() - lastHoldEndAt < CLICK_AFTER_HOLD_MS) return
+          if (last?.kind !== 'question' || last.questionId !== state?.head?.id ||
+              last.settingsRevision !== settingsRevision) return
           void act(answer)
           return
         default:
@@ -301,6 +311,7 @@ export function startApp(bridge: EvenAppBridge, initial: Settings, ui: SettingsU
   return {
     updateSettings(s) {
       const changed = api.update(s)
+      stateBeforeReconnect = changed ? null : (state ?? stateBeforeReconnect)
       state = null
       if (changed) {
         settingsRevision += 1

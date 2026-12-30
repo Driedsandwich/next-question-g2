@@ -156,3 +156,54 @@ test('saving the same connection preserves an ongoing voice answer', { timeout: 
   await nextTurn()
   assert.deepEqual(r.requests, ['/api/voice?id=q1'])
 })
+
+test('saving the connection cannot answer a question still waiting to be drawn', { timeout: 2000 }, async (t) => {
+  let now = 1000
+  t.mock.method(Date, 'now', () => now)
+  const draw = Promise.withResolvers<boolean>()
+  t.after(() => draw.resolve(true))
+  const r = await rig(t, async (name, content) =>
+    name === 'head' && content.includes('3 votes') ? draw.promise : true)
+
+  await r.publish({ ...first, head: { ...first.head!, votes: 3 } })
+  r.app.updateSettings({ server: 'http://localhost:8788', pair: '123456' })
+  await r.publish(second)
+  assert.equal(r.screen.get('question'), first.head?.text)
+  r.gesture(OsEventTypeList.CLICK_EVENT)
+  await nextTurn()
+  assert.deepEqual(r.requests, [])
+
+  draw.resolve(true)
+  await nextTurn()
+  assert.equal(r.screen.get('question'), second.head?.text)
+  now += 100
+  r.gesture(OsEventTypeList.CLICK_EVENT)
+  await nextTurn()
+  assert.deepEqual(r.requests, ['/api/answer'])
+})
+
+test('a delayed voice reply cannot show an answer already undone during reconnect', { timeout: 2000 }, async (t) => {
+  const r = await rig(t)
+  const { Api } = await import('../src/api.ts')
+  const reply = Promise.withResolvers<{ text: string; state: ServerState }>()
+  const voice = t.mock.method(Api.prototype, 'voice', () => reply.promise)
+
+  r.gesture(OsEventTypeList.LONG_PRESS_EVENT)
+  r.audio(4000)
+  r.gesture(OsEventTypeList.LONG_PRESS_RELEASE_EVENT)
+  await nextTurn()
+  assert.equal(voice.mock.callCount(), 1)
+  const answered: ServerState = {
+    ...second,
+    now: 1000,
+    mode: 'answered',
+    answered: { id: 'q1', text: first.head!.text, takeaway: 'Audited twice', msLeft: 4000, expiresAt: 5000 },
+  }
+  await r.publish(answered)
+  await r.publish({ ...first, now: 1500, version: 3 })
+  r.app.updateSettings({ server: 'http://localhost:8788', pair: '123456' })
+
+  reply.resolve({ text: 'Audited twice', state: answered })
+  await nextTurn()
+  assert.ok([...r.screen.values()].every(text => !text.includes('Audited twice')))
+})
